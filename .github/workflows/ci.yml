@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths: ["Casks/**", "scripts/**", ".github/workflows/ci.yml"]
+  pull_request:
+    paths: ["Casks/**", "scripts/**", ".github/workflows/ci.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Homebrew
+        uses: Homebrew/actions/setup-homebrew@master
+
+      - name: Mount the checkout as a real tap
+        # brew style / audit only recognise a tap name when the cask lives under
+        # Library/Taps, and a symlink is cheaper than a second clone. The owner is
+        # derived from GITHUB_REPOSITORY so moving the repo to another account or
+        # org needs no change here.
+        run: |
+          owner="${GITHUB_REPOSITORY%%/*}"
+          tap_dir="$(brew --repository)/Library/Taps/${owner}/homebrew-tap"
+          mkdir -p "$(dirname "$tap_dir")"
+          ln -s "$GITHUB_WORKSPACE" "$tap_dir"
+          brew tap
+          echo "TAP=${owner}/tap" >>"$GITHUB_ENV"
+
+      - name: Trust this tap
+        # Since Homebrew 6.0, installing from a third-party tap asks for interactive
+        # confirmation. CI has no TTY, so trust it up front or the install hangs.
+        run: brew trust --tap "$TAP"
+
+      - name: brew style
+        # This does not only lint .rb files. It also runs shfmt and shellcheck over
+        # the shell scripts under scripts/.
+        run: brew style "$TAP"
+
+      - name: brew audit
+        # --new --strict is the bar an official homebrew/cask submission has to clear.
+        # Holding the cask to it here means it can be moved upstream unchanged.
+        run: brew audit --new --strict --cask --online "$TAP/antibrow"
+
+      - name: Install and uninstall smoke test
+        # Really downloads the DMG, so this also proves the url resolves, the sha256
+        # is correct, and the app bundle inside is named the way the cask expects.
+        run: |
+          brew install --cask "$TAP/antibrow"
+          test -d "/Applications/AntiBrow.app"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' \
+            "/Applications/AntiBrow.app/Contents/Info.plist"
+          brew uninstall --cask "$TAP/antibrow"
+          test ! -d "/Applications/AntiBrow.app"

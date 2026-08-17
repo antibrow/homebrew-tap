@@ -1,0 +1,62 @@
+name: Bump cask
+
+# Checks upstream latest-mac.yml once a day. When a new version shows up it
+# rewrites version + sha256, verifies the result on the spot, and commits.
+#
+# Note: commits pushed with GITHUB_TOKEN do not trigger other workflows, which is
+# GitHub's loop protection. So the verification has to happen inside this job.
+# Waiting for ci.yml to pick it up after the push would never happen.
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bump
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check upstream and update the cask
+        id: bump
+        run: ./scripts/bump-cask.sh
+
+      - name: Set up Homebrew
+        if: steps.bump.outputs.updated == 'true'
+        uses: Homebrew/actions/setup-homebrew@master
+
+      - name: Mount the checkout as a real tap
+        if: steps.bump.outputs.updated == 'true'
+        run: |
+          owner="${GITHUB_REPOSITORY%%/*}"
+          tap_dir="$(brew --repository)/Library/Taps/${owner}/homebrew-tap"
+          mkdir -p "$(dirname "$tap_dir")"
+          ln -s "$GITHUB_WORKSPACE" "$tap_dir"
+          echo "TAP=${owner}/tap" >>"$GITHUB_ENV"
+
+      - name: Verify the new version
+        if: steps.bump.outputs.updated == 'true'
+        run: |
+          brew trust --tap "$TAP"
+          brew style "$TAP"
+          brew audit --new --strict --cask --online "$TAP/antibrow"
+          brew install --cask "$TAP/antibrow"
+          test -d "/Applications/AntiBrow.app"
+          brew uninstall --cask "$TAP/antibrow"
+
+      - name: Commit
+        if: steps.bump.outputs.updated == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/antibrow.rb
+          git commit -m "antibrow ${{ steps.bump.outputs.version }}"
+          git push
