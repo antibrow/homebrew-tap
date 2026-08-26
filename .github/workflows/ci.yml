@@ -18,26 +18,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # In a homebrew-* repository this action symlinks GITHUB_WORKSPACE in as
+      # Library/Taps/<owner>/homebrew-tap, which is the only place brew style and
+      # brew audit recognise a tap name from. It also runs `brew trust` on it, which
+      # matters because since Homebrew 6.0 installing from a third-party tap
+      # otherwise waits for an interactive confirmation CI can never give.
       - name: Set up Homebrew
-        uses: Homebrew/actions/setup-homebrew@master
+        uses: Homebrew/actions/setup-homebrew@1f8e202ffddf94def7f42f6fa3a482e821489f9c
 
-      - name: Mount the checkout as a real tap
-        # brew style / audit only recognise a tap name when the cask lives under
-        # Library/Taps, and a symlink is cheaper than a second clone. The owner is
-        # derived from GITHUB_REPOSITORY so moving the repo to another account or
+      - name: Name the tap
+        # Derived from GITHUB_REPOSITORY so moving the repo to another account or
         # org needs no change here.
         run: |
-          owner="${GITHUB_REPOSITORY%%/*}"
-          tap_dir="$(brew --repository)/Library/Taps/${owner}/homebrew-tap"
-          mkdir -p "$(dirname "$tap_dir")"
-          ln -s "$GITHUB_WORKSPACE" "$tap_dir"
+          echo "TAP=${GITHUB_REPOSITORY%%/*}/tap" >>"$GITHUB_ENV"
           brew tap
-          echo "TAP=${owner}/tap" >>"$GITHUB_ENV"
-
-      - name: Trust this tap
-        # Since Homebrew 6.0, installing from a third-party tap asks for interactive
-        # confirmation. CI has no TTY, so trust it up front or the install hangs.
-        run: brew trust --tap "$TAP"
 
       - name: brew style
         # This does not only lint .rb files. It also runs shfmt and shellcheck over

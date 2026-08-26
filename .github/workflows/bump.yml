@@ -25,27 +25,30 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Must run BEFORE the bump script. In a homebrew-* repository this action
+      # takes over GITHUB_WORKSPACE: it wipes it, re-checks it out from origin, and
+      # symlinks it in as Library/Taps/<owner>/homebrew-tap. Running it after the
+      # bump would throw the uncommitted version + sha256 edits away, and the verify
+      # step would then audit the old cask.
+      #
+      # It also trusts the tap itself, so no separate `brew trust` step is needed.
+      # `token` matters here: the re-checkout replaces the .git directory
+      # actions/checkout set up, taking its push credentials with it.
+      - name: Set up Homebrew
+        uses: Homebrew/actions/setup-homebrew@1f8e202ffddf94def7f42f6fa3a482e821489f9c
+        with:
+          token: ${{ github.token }}
+
+      - name: Name the tap
+        run: echo "TAP=${GITHUB_REPOSITORY%%/*}/tap" >>"$GITHUB_ENV"
+
       - name: Check upstream and update the cask
         id: bump
         run: ./scripts/bump-cask.sh
 
-      - name: Set up Homebrew
-        if: steps.bump.outputs.updated == 'true'
-        uses: Homebrew/actions/setup-homebrew@master
-
-      - name: Mount the checkout as a real tap
-        if: steps.bump.outputs.updated == 'true'
-        run: |
-          owner="${GITHUB_REPOSITORY%%/*}"
-          tap_dir="$(brew --repository)/Library/Taps/${owner}/homebrew-tap"
-          mkdir -p "$(dirname "$tap_dir")"
-          ln -s "$GITHUB_WORKSPACE" "$tap_dir"
-          echo "TAP=${owner}/tap" >>"$GITHUB_ENV"
-
       - name: Verify the new version
         if: steps.bump.outputs.updated == 'true'
         run: |
-          brew trust --tap "$TAP"
           brew style "$TAP"
           brew audit --new --strict --cask --online "$TAP/antibrow"
           brew install --cask "$TAP/antibrow"
@@ -59,4 +62,4 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Casks/antibrow.rb
           git commit -m "antibrow ${{ steps.bump.outputs.version }}"
-          git push
+          git push origin HEAD:"${GITHUB_REF_NAME}"

@@ -1,8 +1,11 @@
 cask "antibrow" do
-  version "1.9.31"
-  sha256 "f003d99110f9aa10c0cccb8c9f89480a469d453bc374aef760cec5806424f99b"
+  arch arm: "arm64", intel: "x64"
 
-  url "https://download.antibrow.com/desktop/AntiBrow-#{version}.dmg"
+  version "1.11.0"
+  sha256 arm:   "3e156269258502697c8318efdd5613e0b69b0eb09574d8ee4b699b77d8bd0039",
+         intel: "cbe3766e2d7815e10fd64811602993ddf31f337fb53280e9e19c840767a86d6c"
+
+  url "https://download.antibrow.com/desktop/AntiBrow-#{version}-#{arch}.dmg"
   name "AntiBrow"
   desc "Antidetect browser with a patched Chromium kernel and an automation API"
   homepage "https://antibrow.com/"

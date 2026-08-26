@@ -5,8 +5,11 @@
 # updater reads. It carries the version and, for each artifact, both a sha512 and a
 # sha256, so a bump normally needs no download at all.
 #
-# If a future manifest ever omits the DMG's sha256, the script falls back to
-# downloading the DMG, checking it against the manifest's sha512, and hashing it.
+# Upstream ships one DMG per architecture (AntiBrow-<version>-arm64.dmg and
+# -x64.dmg), so the cask carries two hashes and both have to be rewritten together.
+#
+# If a future manifest ever omits a DMG's sha256, the script falls back to
+# downloading that DMG, checking it against the manifest's sha512, and hashing it.
 #
 # Usage:
 #   ./scripts/bump-cask.sh            # check and update
@@ -31,16 +34,17 @@ emit() {
   return 0
 }
 
-# Pull one field out of the DMG's entry in the manifest.
+# Pull one field out of a single DMG's entry in the manifest.
+#   $1 = filename suffix identifying the entry (arm64 / x64), $2 = field name
 #
 # Scoping to that entry matters. The manifest repeats sha512/sha256 at the top level
-# for whatever `path:` points at, which is the .zip, and those lines sit after the
-# DMG's entry in the file. A naive "first sha256 after the dmg url" would silently
-# pick up the .zip's hash whenever the DMG entry lacked the field, producing a cask
-# that fails to install. Returning nothing is the correct answer there.
+# for whatever `path:` points at, which is a .zip, and those lines sit after the DMG
+# entries in the file. A naive "first sha256 after a dmg url" would silently pick up
+# the .zip's hash whenever a DMG entry lacked the field, producing a cask that fails
+# to install. Returning nothing is the correct answer there.
 dmg_field() {
-  awk -v key="$1" '
-    /^  - url:/ { indmg = ($0 ~ /\.dmg[[:space:]]*$/); next }
+  awk -v want="-$1.dmg" -v key="$2" '
+    /^  - url:/ { indmg = index($0, want) && substr($0, length($0) - length(want) + 1) == want; next }
     /^[^ ]/     { indmg = 0 }
     indmg && $1 == key":" { gsub(/\r/, "", $2); print $2; exit }
   '
@@ -87,44 +91,68 @@ then
   exit 10
 fi
 
-sha256="$(printf '%s\n' "${feed}" | dmg_field sha256)"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
 
-if [[ -n "${sha256}" ]]
-then
-  echo "sha256: ${sha256} (from the manifest, no download needed)"
-else
-  echo "manifest has no sha256 for the DMG, falling back to downloading it" >&2
-  expected512="$(printf '%s\n' "${feed}" | dmg_field sha512)"
+# Resolve one architecture's DMG sha256. Progress goes to stderr so the caller can
+# capture just the hash.
+resolve_sha256() {
+  local suffix="$1" sha256 expected512 actual512 url
 
-  tmp="$(mktemp -d)"
-  trap 'rm -rf "$tmp"' EXIT
+  sha256="$(printf '%s\n' "${feed}" | dmg_field "${suffix}" sha256)"
 
-  url="${DL_BASE}/AntiBrow-${latest}.dmg"
-  echo "downloading ${url}"
-  curl -fL --retry 3 --no-progress-meter -o "${tmp}/app.dmg" "${url}"
+  if [[ -n "${sha256}" ]]
+  then
+    echo "${suffix}: ${sha256} (from the manifest, no download needed)" >&2
+    printf '%s\n' "${sha256}"
+    return 0
+  fi
+
+  echo "manifest has no sha256 for the ${suffix} DMG, falling back to downloading it" >&2
+  expected512="$(printf '%s\n' "${feed}" | dmg_field "${suffix}" sha512)"
+
+  url="${DL_BASE}/AntiBrow-${latest}-${suffix}.dmg"
+  echo "downloading ${url}" >&2
+  curl -fL --retry 3 --no-progress-meter -o "${tmp}/${suffix}.dmg" "${url}"
 
   if [[ -n "${expected512}" ]]
   then
-    actual512="$(sha512_b64_of "${tmp}/app.dmg")"
+    actual512="$(sha512_b64_of "${tmp}/${suffix}.dmg")"
     if [[ "${actual512}" != "${expected512}" ]]
     then
       echo "sha512 does not match the manifest, aborting" >&2
       echo "  expected: ${expected512}" >&2
       echo "  actual:   ${actual512}" >&2
-      exit 1
+      return 1
     fi
-    echo "sha512 matches the manifest"
+    echo "sha512 matches the manifest" >&2
   else
-    echo "warning: no DMG sha512 in the manifest either, skipping integrity check" >&2
+    echo "warning: no ${suffix} DMG sha512 in the manifest either, skipping integrity check" >&2
   fi
 
-  sha256="$(sha256_of "${tmp}/app.dmg")"
-  echo "sha256: ${sha256}"
+  sha256="$(sha256_of "${tmp}/${suffix}.dmg")"
+  echo "${suffix}: ${sha256}" >&2
+  printf '%s\n' "${sha256}"
+}
+
+sha_arm="$(resolve_sha256 arm64)"
+sha_intel="$(resolve_sha256 x64)"
+
+# Both stanzas are rewritten together, so a missing hash would otherwise leave one
+# of them pointing at the previous release.
+if [[ -z "${sha_arm}" || -z "${sha_intel}" ]]
+then
+  echo "could not resolve a sha256 for both architectures, aborting" >&2
+  exit 1
 fi
 
-perl -pi -e "s/^  version \"[^\"]*\"$/  version \"${latest}\"/; s/^  sha256 \"[^\"]*\"$/  sha256 \"${sha256}\"/" "${CASK}"
+perl -pi \
+  -e "s/^  version \"[^\"]*\"\$/  version \"${latest}\"/;" \
+  -e "s/^(  sha256 arm:\\s+)\"[^\"]*\"/\${1}\"${sha_arm}\"/;" \
+  -e "s/^(\\s+intel:\\s+)\"[^\"]*\"/\${1}\"${sha_intel}\"/;" \
+  "${CASK}"
 
-grep -E '^  (version|sha256) ' "${CASK}"
+grep -E '^  (version|sha256 arm:)|^         intel: ' "${CASK}"
 emit "updated=true"
 emit "version=${latest}"
 emit "previous=${current}"
