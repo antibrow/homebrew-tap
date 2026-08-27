@@ -1,9 +1,9 @@
 cask "antibrow" do
   arch arm: "arm64", intel: "x64"
 
-  version "1.11.0"
-  sha256 arm:   "3e156269258502697c8318efdd5613e0b69b0eb09574d8ee4b699b77d8bd0039",
-         intel: "cbe3766e2d7815e10fd64811602993ddf31f337fb53280e9e19c840767a86d6c"
+  version "1.11.1"
+  sha256 arm:   "6c04940364e9a70532bb8e96b2c25fd95952d1441f3c7c5548c6bc3c0423088a",
+         intel: "a069af981210144ef919bcb12a3642a6f9d7d1239c92cd8c980e68f7af8d49fa"
 
   url "https://download.antibrow.com/desktop/AntiBrow-#{version}-#{arch}.dmg"
   name "AntiBrow"
